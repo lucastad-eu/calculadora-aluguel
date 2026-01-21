@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Planejamento de Moradia | Equilíbrio Financeiro 2026</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Google Fonts: Plus Jakarta Sans -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+
+    <!-- Frameworks -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <style>
+        :root { font-family: 'Plus Jakarta Sans', sans-serif; }
+        body {
+            background-color: #0A0A0B;
+            color: #FFFFFF;
+            -webkit-font-smoothing: antialiased;
+            overflow-x: hidden;
+        }
+        
+        /* Slider Estilizado */
+        input[type='range'] {
+            -webkit-appearance: none;
+            appearance: none;
+            background: transparent;
+            width: 100%;
+            cursor: pointer;
+        }
+        input[type='range']::-webkit-slider-runnable-track {
+            background: rgba(255, 255, 255, 0.05);
+            height: 6px;
+            border-radius: 10px;
+        }
+        input[type='range']::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 22px;
+            width: 22px;
+            background: #DFFF70;
+            border-radius: 50%;
+            margin-top: -8px;
+            box-shadow: 0 0 15px rgba(223, 255, 112, 0.3);
+            transition: transform 0.2s ease;
+        }
+        input[type='range']:active::-webkit-slider-thumb { transform: scale(1.2); }
+
+        .tabular { font-variant-numeric: tabular-nums; }
+        
+        /* Título verde sólido */
+        .title-highlight {
+            color: #DFFF70;
+        }
+
+        /* Animação do círculo de caneta orgânico */
+        .pen-circle-path {
+            stroke-dasharray: 600;
+            stroke-dashoffset: 600;
+            animation: draw-circle 1.2s ease-out forwards;
+            animation-delay: 0.5s;
+        }
+
+        @keyframes draw-circle {
+            to { stroke-dashoffset: 0; }
+        }
+
+        @media (max-width: 640px) {
+            .base-necessaria-line {
+                width: 100% !important;
+                border-right: none !important;
+                border-left: none !important;
+                padding-bottom: 8px;
+            }
+        }
+    </style>
+</head>
+<body class="selection:bg-[#DFFF70] selection:text-black">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useMemo, useEffect } = React;
+
+        const apiKey = ""; 
+
+        const Icon = ({ name, size = 16, className = "" }) => {
+            useEffect(() => { if (window.lucide) window.lucide.createIcons(); }, [name]);
+            return (
+                <span className={`inline-flex items-center justify-center shrink-0 ${className}`} style={{ width: size, height: size }}>
+                    <i data-lucide={name} style={{ width: size, height: size }}></i>
+                </span>
+            );
+        };
+
+        const callGemini = async (prompt, systemInstruction = "", isJson = false) => {
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+            const payload = {
+                contents: [{ parts: [{ text: prompt }] }],
+                systemInstruction: systemInstruction ? { parts: [{ text: systemInstruction }] } : undefined,
+                generationConfig: isJson ? { responseMimeType: "application/json" } : undefined
+            };
+
+            const fetchWithRetry = async (retries = 5, delay = 1000) => {
+                try {
+                    const response = await fetch(url, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+                    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                    return await response.json();
+                } catch (e) {
+                    if (retries <= 0) throw e;
+                    await new Promise(r => setTimeout(r, delay));
+                    return fetchWithRetry(retries - 1, delay * 2);
+                }
+            };
+
+            try {
+                const result = await fetchWithRetry();
+                return result.candidates?.[0]?.content?.parts?.[0]?.text || "";
+            } catch (e) { return null; }
+        };
+
+        const App = () => {
+            const [income, setIncome] = useState(5000);
+            const [housingCost, setHousingCost] = useState(1500);
+            const [manualTax, setManualTax] = useState(0);
+            const [isEditingTax, setIsEditingTax] = useState(false);
+            const [taxExplanation, setTaxExplanation] = useState("");
+            const [location, setLocation] = useState("");
+            
+            const [aiAdvice, setAiAdvice] = useState(null);
+            const [aiLocationFeedback, setAiLocationFeedback] = useState(null);
+            const [isLoading, setIsLoading] = useState({ advice: false, location: false, tax: false });
+
+            const taxData = useMemo(() => {
+                const net = Math.max(0, income - manualTax);
+                return { tax: manualTax, netIncome: net, taxPct: income > 0 ? (manualTax / income) * 100 : 0 };
+            }, [income, manualTax]);
+
+            const stats = useMemo(() => {
+                const net = taxData.netIncome || 1;
+                const pctOfNet = (housingCost / net) * 100;
+                const pctOfGross = (housingCost / (income || 1)) * 100;
+                const factor = Math.max(0, 100 - taxData.taxPct - pctOfGross) / 70;
+
+                return {
+                    pct: Math.round(pctOfNet),
+                    housePctOfGross: pctOfGross,
+                    essentials: 20 * factor,
+                    leisure: 30 * factor,
+                    investment: 20 * factor,
+                    status: pctOfNet > 45 ? "Atenção redobrada" : pctOfNet > 35 ? "Ponto de cuidado" : "Caminho seguro",
+                    color: pctOfNet > 45 ? "#FF4D4D" : pctOfNet > 35 ? "#FFB800" : "#DFFF70"
+                };
+            }, [taxData, income, housingCost]);
+
+            const handleIncomeChange = (pos) => {
+                let val;
+                if (pos <= 600) val = 1400 + (pos / 600) * (10000 - 1400);
+                else if (pos <= 850) val = 10000 + ((pos - 600) / 250) * (50000 - 10000);
+                else val = 50000 + ((pos - 850) / 150) * (99000 - 50000);
+                const final = val > 50000 ? Math.round(val / 5000) * 5000 : Math.round(val / 100) * 100;
+                setIncome(final);
+                if (housingCost > final) setHousingCost(final);
+            };
+
+            const estimateTaxWithAI = async () => {
+                setIsLoading(prev => ({ ...prev, tax: true }));
+                const prompt = `Estime os descontos obrigatórios (INSS e IRRF) para uma renda bruta de R$ ${income} no Brasil em 2026.`;
+                const system = `Você é um assistente financeiro prestativo. Responda apenas JSON: {"valor": numero, "explicacao": "frase_curta_explicando_que_sao_impostos_sobre_a_folha"}.`;
+                
+                const rawResponse = await callGemini(prompt, system, true);
+                if (rawResponse) {
+                    try {
+                        const data = JSON.parse(rawResponse);
+                        setManualTax(data.valor || 0);
+                        setTaxExplanation(data.explicacao || "Valor estimado com base nos encargos típicos sobre a renda.");
+                    } catch (e) {
+                        setTaxExplanation("Não conseguimos calcular agora. Você pode inserir o valor manualmente.");
+                    }
+                }
+                setIsLoading(prev => ({ ...prev, tax: false }));
+            };
+
+            const getAdvice = async () => {
+                setIsLoading(prev => ({ ...prev, advice: true }));
+                const prompt = `Renda disponível: R$ ${taxData.netIncome}, Gasto planejado com moradia: R$ ${housingCost} (${stats.pct}% comprometido).`;
+                const system = "Você é um mentor financeiro sênior e amigável. Analise o impacto dessa escolha na vida do usuário e dê uma dica prática para manter o equilíbrio financeiro em 2 linhas.";
+                const res = await callGemini(prompt, system);
+                setAiAdvice(res || "Ainda estou processando seus dados. Tente novamente em instantes.");
+                setIsLoading(prev => ({ ...prev, advice: false }));
+            };
+
+            const validateRegion = async () => {
+                if (!location) return;
+                setIsLoading(prev => ({ ...prev, location: true }));
+                const prompt = `Um aluguel de R$ ${housingCost} em "${location}" faz sentido hoje?`;
+                const system = "Consultor imobiliário neutro e informativo. Responda em uma frase se o valor está de acordo com a média local ou se parece fora da curva.";
+                const res = await callGemini(prompt, system);
+                setAiLocationFeedback(res || "Não conseguimos verificar os dados dessa região no momento.");
+                setIsLoading(prev => ({ ...prev, location: false }));
+            };
+
+            return (
+                <div className="min-h-screen p-4 sm:p-8 lg:p-12 max-w-6xl mx-auto space-y-12 sm:space-y-20">
+                    
+                    {/* Header: Tom acolhedor e informativo */}
+                    <header className="text-center space-y-6">
+                        <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/5 border border-white/10 select-none">
+                            <Icon name="sparkles" size={14} className="text-[#DFFF70]" />
+                            <span className="text-[10px] font-bold tracking-[0.2em] uppercase text-white/80 tabular">Guia de Planejamento 2026</span>
+                        </div>
+                        <h1 className="text-4xl sm:text-6xl lg:text-7xl font-extrabold tracking-tighter leading-[1.2] text-white">
+                            Encontre o seu <span className="relative inline-block px-4 py-1">
+                                <span className="title-highlight relative z-10">limite ideal</span>
+                                <svg className="absolute inset-0 w-full h-full -rotate-1 scale-110 pointer-events-none" viewBox="0 0 100 100" preserveAspectRatio="none">
+                                    <path 
+                                        className="pen-circle-path"
+                                        d="M5,45 C5,15 98,12 95,48 C92,85 8,88 7,52" 
+                                        stroke="#DFFF70" 
+                                        strokeWidth="2.5" 
+                                        fill="none" 
+                                        strokeLinecap="round" 
+                                    />
+                                </svg>
+                            </span> <br className="hidden md:block"/> para morar bem.
+                        </h1>
+                        <p className="text-[#8E8E93] text-sm sm:text-lg max-w-2xl mx-auto font-light leading-relaxed px-4">
+                            Sua casa deve ser seu refúgio, não uma fonte de preocupação. Calcule o valor de aluguel que respeita sua renda e protege seus sonhos.
+                        </p>
+                    </header>
+
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12">
+                        
+                        {/* Passo 1: Como estão suas finanças */}
+                        <section className="lg:col-span-5 bg-[#141416] p-6 sm:p-10 rounded-[32px] sm:rounded-[40px] border border-white/[0.05] shadow-2xl space-y-10 relative overflow-hidden">
+                            <div className="space-y-12 relative z-10">
+                                <div>
+                                    <h2 className="text-[11px] font-bold text-[#8E8E93] uppercase tracking-[0.2em] border-b border-white/5 pb-5 flex items-center gap-3">
+                                        <Icon name="sliders-horizontal" size={14} className="text-[#DFFF70] opacity-40" />
+                                        1. Sua base financeira
+                                    </h2>
+                                    <p className="text-[11px] text-white/30 mt-4 leading-relaxed italic">Defina sua renda bruta para entendermos quanto você tem disponível de fato.</p>
+                                </div>
+
+                                <div className="space-y-10">
+                                    <div className="space-y-6">
+                                        <div className="flex justify-between items-end">
+                                            <label className="text-[10px] text-white/30 uppercase font-bold tracking-widest flex items-center gap-2">
+                                                Sua Renda Bruta Mensal
+                                            </label>
+                                            <span className="text-2xl sm:text-3xl font-bold tabular tracking-tighter text-white">R$ {income.toLocaleString('pt-BR')}</span>
+                                        </div>
+                                        <input 
+                                            type="range" 
+                                            min="0" max="1000" 
+                                            value={income <= 10000 ? ((income - 1400) / 8600) * 600 : 600 + ((income - 10000) / 40000) * 250} 
+                                            onChange={(e) => handleIncomeChange(Number(e.target.value))} 
+                                        />
+
+                                        {/* Detalhamento de impostos amigável */}
+                                        <div className="mt-8 p-5 sm:p-6 rounded-3xl bg-black/40 border border-white/[0.03] transition-all">
+                                            <div className="flex justify-between items-center mb-2">
+                                                <div className="flex items-center gap-2 text-white/40">
+                                                    <Icon name="minus-circle" size={14} />
+                                                    <span className="text-[10px] uppercase font-bold tracking-widest">Impostos e Descontos</span>
+                                                </div>
+                                                <div className="flex items-center gap-2">
+                                                    {isEditingTax ? (
+                                                        <div className="flex items-center gap-2 animate-in slide-in-from-right-2">
+                                                            <input autoFocus type="number" className="bg-transparent border-b border-[#DFFF70] text-right w-20 outline-none text-[#DFFF70] font-bold text-sm tabular" value={manualTax} onChange={(e) => setManualTax(Number(e.target.value))} onKeyDown={(e) => e.key === 'Enter' && setIsEditingTax(false)} />
+                                                            <button onClick={() => setIsEditingTax(false)} className="p-1.5 rounded-full bg-[#DFFF70] text-black"><Icon name="check" size={12} /></button>
+                                                        </div>
+                                                    ) : (
+                                                        <div className="flex items-center gap-1.5">
+                                                            <span className={`text-sm font-bold tabular ${manualTax === 0 ? 'text-white/10' : 'text-white/60'}`}>
+                                                                {manualTax === 0 ? 'R$ 0,00' : `- R$ ${manualTax.toLocaleString('pt-BR')}`}
+                                                            </span>
+                                                            <div className="flex gap-1">
+                                                                <button onClick={estimateTaxWithAI} disabled={isLoading.tax} className="p-2 rounded-lg bg-white/5 hover:bg-[#DFFF70]/10 text-[#DFFF70] disabled:opacity-20 transition-all" title="Estimar impostos automaticamente">
+                                                                    {isLoading.tax ? <Icon name="loader-2" size={12} className="animate-spin" /> : <Icon name="sparkle" size={12} />}
+                                                                </button>
+                                                                <button onClick={() => setIsEditingTax(true)} className="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-white/30 transition-all">
+                                                                    <Icon name="edit-3" size={12} />
+                                                                </button>
+                                                            </div>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            </div>
+                                            <div className="h-4 overflow-hidden mb-5">
+                                                <p className="text-[10px] text-white/20 italic truncate leading-none">
+                                                    {isLoading.tax ? "Consultando alíquotas de 2026..." : taxExplanation || "Estes são os descontos obrigatórios (como INSS e IRRF) sobre sua folha."}
+                                                </p>
+                                            </div>
+                                            <div className="pt-4 border-t border-white/[0.04] flex justify-between items-center">
+                                                <span className="text-[10px] text-white/40 uppercase font-bold tracking-widest">Sua Renda Líquida (O que sobra)</span>
+                                                <span className="text-xl font-black text-[#DFFF70] tabular tracking-tight">R$ {taxData.netIncome.toLocaleString('pt-BR')}</span>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div className="space-y-6">
+                                        <div className="flex justify-between items-end">
+                                            <label className="text-[10px] text-white/30 uppercase font-bold tracking-widest flex items-center gap-2">
+                                                Valor planejado para aluguel
+                                            </label>
+                                            <span className="text-2xl sm:text-3xl font-bold tabular tracking-tighter text-white">R$ {housingCost.toLocaleString('pt-BR')}</span>
+                                        </div>
+                                        <input 
+                                            type="range" 
+                                            min="0" max={income} 
+                                            step="50" 
+                                            value={housingCost > income ? income : housingCost} 
+                                            onChange={(e) => setHousingCost(Number(e.target.value))} 
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+                            
+                            <div className="mt-12 bg-white/[0.02] p-8 rounded-3xl border border-white/5 flex justify-between items-center group transition-all hover:bg-white/[0.04]">
+                                <div>
+                                    <span className="text-[9px] text-[#8E8E93] uppercase font-bold tracking-widest block mb-1">Limite sugerido (30% da renda)</span>
+                                    <span className="text-xl font-black text-[#DFFF70] tabular">R$ {(taxData.netIncome * 0.3).toLocaleString('pt-BR')}</span>
+                                </div>
+                                <Icon name="shield-check" size={28} className="text-[#DFFF70] opacity-20" />
+                            </div>
+                        </section>
+
+                        {/* Passo 2: O Diagnóstico */}
+                        <section className="lg:col-span-7 space-y-10">
+                            <div className="bg-[#141416] p-6 sm:p-10 rounded-[32px] sm:rounded-[40px] border border-white/[0.05] shadow-2xl flex flex-col h-full">
+                                <h2 className="text-[11px] font-bold text-[#8E8E93] uppercase tracking-[0.2em] border-b border-white/5 pb-5 mb-10 flex items-center gap-3">
+                                    <Icon name="activity" size={14} className="text-[#DFFF70]" />
+                                    2. Como isso afeta seu bolso
+                                </h2>
+
+                                <div className="flex flex-col sm:flex-row sm:items-end gap-6 sm:gap-12 mb-14">
+                                    <span className="text-8xl sm:text-9xl font-black tracking-tighter tabular leading-[0.8] text-white">
+                                        {stats.pct}%
+                                    </span>
+                                    <div className="pb-3 space-y-3">
+                                        <span className="text-[10px] text-white/30 font-bold uppercase tracking-widest block">Uso da sua renda disponível</span>
+                                        <div className="inline-flex items-center gap-2 px-5 py-2 rounded-xl border text-[10px] font-black uppercase tracking-wider" style={{ backgroundColor: `${stats.color}10`, color: stats.color, borderColor: `${stats.color}30` }}>
+                                            <span className="w-2 h-2 rounded-full animate-pulse" style={{ backgroundColor: stats.color }}></span>
+                                            {stats.status}
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="space-y-6 mb-16">
+                                    <div className="flex justify-between items-center">
+                                        <label className="text-[10px] text-white/30 uppercase font-bold tracking-widest flex items-center gap-2">
+                                            <Icon name="message-circle" size={12} className="text-[#DFFF70]" /> O que a nossa IA recomenda
+                                        </label>
+                                        <button 
+                                            onClick={getAdvice} 
+                                            disabled={isLoading.advice}
+                                            className="px-6 py-2.5 bg-[#DFFF70] text-black text-[9px] font-black rounded-full hover:scale-105 transition-all shadow-[0_0_20px_rgba(223,255,112,0.2)] disabled:opacity-30"
+                                        >
+                                            {isLoading.advice ? "ANALISANDO..." : "VER MINHA ANÁLISE"}
+                                        </button>
+                                    </div>
+                                    <div className="p-8 bg-black/20 rounded-[32px] border border-white/5 min-h-[120px] flex items-center justify-center">
+                                        {aiAdvice ? (
+                                            <p className="text-sm sm:text-base leading-relaxed text-white/80 italic font-medium animate-in fade-in slide-in-from-bottom-2 text-center">"{aiAdvice}"</p>
+                                        ) : (
+                                            <div className="w-full text-center opacity-10">
+                                                <span className="block text-[10px] font-bold uppercase tracking-[0.3em]">Clique no botão acima para ver nosso diagnóstico</span>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+
+                                {/* Distribuição Visual */}
+                                <div className="mt-auto pt-10 border-t border-white/5 space-y-8">
+                                    <div className="flex justify-between items-center">
+                                        <span className="text-[9px] text-white/20 uppercase font-bold tracking-widest">3. Como sua renda será distribuída</span>
+                                        <span className="text-[9px] text-[#DFFF70] uppercase font-bold tabular tracking-widest">Total 100%</span>
+                                    </div>
+                                    <div className="h-16 flex rounded-2xl bg-black/60 p-2 border border-white/10 overflow-hidden shadow-inner relative">
+                                        <div style={{ width: `${taxData.taxPct}%` }} className="h-full bg-white/[0.04] border-r border-[#0A0A0B] flex flex-col items-center justify-center transition-all duration-1000 overflow-hidden px-1">
+                                            <span className="text-[8px] font-bold text-white/40 tabular">{taxData.taxPct.toFixed(0)}%</span>
+                                        </div>
+                                        <div style={{ width: `${stats.housePctOfGross}%` }} className="h-full bg-[#DFFF70] rounded-xl flex items-center justify-center transition-all duration-1000 border-r-[4px] border-[#0A0A0B] min-w-[80px] sm:min-w-[100px] shadow-[0_0_20px_rgba(223,255,112,0.1)]">
+                                            <span className="text-[9px] font-black text-black uppercase">MORADIA</span>
+                                        </div>
+                                        <div style={{ width: `${stats.essentials}%` }} className="h-full bg-white/[0.08] border-r border-white/10 flex items-center justify-center transition-all overflow-hidden px-1">
+                                            <span className="text-[10px] font-bold text-white/40 tabular">{stats.essentials.toFixed(0)}%</span>
+                                        </div>
+                                        <div style={{ width: `${stats.leisure}%` }} className="h-full bg-white/[0.04] border-r border-white/10 flex items-center justify-center transition-all overflow-hidden px-1">
+                                            <span className="text-[10px] font-bold text-white/30 tabular">{stats.leisure.toFixed(0)}%</span>
+                                        </div>
+                                        <div className="flex-1 h-full bg-white/[0.01] flex items-center justify-center">
+                                            <span className="text-[10px] font-bold text-white/20 tabular">{stats.investment.toFixed(0)}%</span>
+                                        </div>
+                                    </div>
+                                    
+                                    <div className="flex flex-col sm:flex-row gap-6 sm:gap-0 text-[10px] font-black uppercase tracking-[0.2em] text-white/30 relative pt-2">
+                                        <div style={{ width: '100%', flex: `0 0 ${taxData.taxPct + stats.housePctOfGross + stats.essentials}%` }} className="base-necessaria-line relative flex flex-col items-center border-l sm:border-r border-white/10 min-w-max">
+                                            <div className="hidden sm:block h-3 w-px bg-[#DFFF70]/40 absolute -top-5 left-0"></div>
+                                            <div className="hidden sm:block h-3 w-px bg-[#DFFF70]/40 absolute -top-5 right-0"></div>
+                                            <span className="pt-0 sm:pt-3 text-[#DFFF70] flex items-center gap-2">
+                                                <Icon name="check-circle" size={10} /> Custos Fixos e Moradia
+                                            </span>
+                                        </div>
+                                        <div className="flex-1 flex justify-around">
+                                            <span className="pt-0 sm:pt-3 flex items-center gap-2"><Icon name="smile" size={10} /> Estilo de Vida</span>
+                                            <span className="pt-0 sm:pt-3 flex items-center gap-2"><Icon name="trending-up" size={10} /> Planos Futuros</span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+                    </div>
+
+                    {/* Verificação Regional */}
+                    <section className="bg-[#141416] p-8 sm:p-14 rounded-[48px] border border-white/[0.05] shadow-sm relative overflow-hidden group">
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-10 items-center relative z-10">
+                            <div className="md:col-span-1 space-y-6">
+                                <label className="text-[11px] font-bold text-white/30 uppercase tracking-[0.3em] block flex items-center gap-3">
+                                    <Icon name="map-pin" size={14} className="text-[#DFFF70]" /> Confira sua região
+                                </label>
+                                <div className="space-y-4">
+                                    <p className="text-[12px] text-white/40 leading-relaxed">Os preços mudam muito de bairro para bairro. Informe onde pretende morar para compararmos com a média do mercado atual.</p>
+                                    <div className="relative group">
+                                        <input 
+                                            type="text" 
+                                            placeholder="Ex: Itaim Bibi, SP ou Leblon, RJ..." 
+                                            value={location} 
+                                            onChange={(e) => setLocation(e.target.value)} 
+                                            onKeyDown={(e) => e.key === 'Enter' && validateRegion()}
+                                            className="w-full bg-black/50 border border-white/10 rounded-2xl px-6 py-5 text-sm focus:border-[#DFFF70] outline-none pr-16 transition-all text-white placeholder:text-white/10" 
+                                        />
+                                        <button 
+                                            onClick={validateRegion} 
+                                            disabled={isLoading.location || !location} 
+                                            className="absolute right-2.5 top-2.5 bottom-2.5 bg-white/5 text-[#DFFF70] hover:bg-[#DFFF70] hover:text-black transition-all rounded-xl w-12 flex items-center justify-center shadow-xl disabled:opacity-20"
+                                        >
+                                            {isLoading.location ? <Icon name="loader-2" size={18} className="animate-spin" /> : <Icon name="search" size={18} />}
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                            <div className="md:col-span-2 bg-black/40 rounded-[40px] p-8 sm:p-12 min-h-[160px] flex items-center border border-white/5">
+                                {aiLocationFeedback ? (
+                                    <p className="text-sm sm:text-lg leading-relaxed text-[#DFFF70] font-medium italic animate-in fade-in duration-500">
+                                        "{aiLocationFeedback}"
+                                    </p>
+                                ) : (
+                                    <div className="flex items-start gap-6 opacity-20">
+                                        <Icon name="info" size={32} className="shrink-0 mt-1" />
+                                        <p className="text-[13px] sm:text-[14px] leading-relaxed font-light">
+                                            Entender o valor médio da região evita que você pague acima do necessário e ajuda a identificar se o imóvel pretendido é uma boa oportunidade financeira.
+                                        </p>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </section>
+
+                    <footer className="py-12 border-t border-white/5 text-center opacity-20 select-none hover:opacity-100 transition-opacity duration-1000">
+                        <span className="text-[11px] text-white font-bold tracking-[0.8em]">2026 - LT</span>
+                    </footer>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
+
